@@ -120,7 +120,7 @@ To put it on the internet over HTTPS on a free Oracle Cloud server, follow [`doc
 Every pull request runs, in GitHub Actions:
 
 - **Unit and integration tests** for each service and the shared library. Integration tests start throwaway Postgres, Redis and RabbitMQ containers and apply the real migrations, so they prove the requirements against real infrastructure — for example, that concurrent reservations never oversell and that a redelivered charge never charges twice.
-- **A branch-coverage gate** of 85% per project; each run's coverage tables appear on its summary page. Every project is currently between 91% and 96%.
+- **A branch-coverage gate** of 85% per project; each run's coverage tables appear on its summary page.
 - **A dependency-lock check**, so the images, CI and laptops always install identical versions.
 - **An end-to-end test** that builds every image, starts the whole stack and places an order through the dashboard's proxy while watching the live event stream.
 - **The console's tests and type-checked build**, including unit tests for how it derives saga state, system health and order timelines.

@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1 |
+| **Status** | v2 — Phase 1 built; live deployment pending |
 | **Author** | Koushik |
-| **Last updated** | Week 0 (pre-build) |
+| **Last updated** | 2026-11-28 |
 | **Related docs** | [`ARCHITECTURE.md`](./ARCHITECTURE.md) — technical design, data model, API contracts, scaffold |
 
 ### Version history
@@ -12,6 +12,7 @@
 | Version | Date | Changes |
 |---|---|---|
 | v1 | Week 0 | Initial draft — scope, flows, requirements defined before any code exists |
+| v2 | 2026-11-28 | Synced with the built system: operations console views, refund and unknown-payment recovery, dead-letter handling, demo traffic, milestone status. Requirements FR-1 to FR-10 unchanged. |
 
 ---
 
@@ -67,6 +68,9 @@ This is not a storefront. There's no product browsing UI, no cart persistence, n
 | Admin | see order status changes in real time | I can spot stuck or failing orders without refreshing |
 | Admin | see *why* an order was cancelled (stock vs. payment) | I can tell operational issues apart from customer-side ones |
 | Admin | trace a single order across every service it touched | I can debug one failed order without grepping five log files |
+| Admin | see at a glance whether every service, the database, the broker and Redis are healthy, and whether any order is overdue | I know the system is fine before I look at any single order |
+| Admin | inspect messages that failed repeatedly and replay them after a fix | a failure that needs a human is visible and recoverable, not silently lost |
+| Admin | restock a product through the API | demo traffic that exhausted stock can be repeated without resetting the database |
 
 ## 7. End-to-end flow
 
@@ -85,6 +89,9 @@ This is not a storefront. There's no product browsing UI, no cart persistence, n
 - **Payment declined (mocked failure):** the order moves to `cancelled`, and — critically — the previously reserved stock is released back to available inventory (the compensating action). Nothing is left "reserved but abandoned."
 - **Duplicate/retried request:** submitting the exact same order request twice (same idempotency key) never results in two orders or two charges. The second call returns the same result as the first.
 - **A service crashes mid-flow:** because state transitions are driven by durably-published events (not in-memory calls), the flow resumes correctly once the crashed service comes back — no order is silently lost (see `ARCHITECTURE.md` for the outbox pattern this relies on).
+- **Payment outcome unknown (gateway timeout):** the system never charges again on a timeout. The payment is marked `unknown` and a reconciler asks the payment provider for the definitive outcome using the same idempotency key; the order stays in flight until the provider answers.
+- **A charge succeeds after the order was cancelled:** the order is not resurrected, because its stock may already be resold. The money is refunded instead, exactly once, and the refund appears in the ledger as a credit.
+- **A message keeps failing:** it is retried a few times with growing delays, then parked in a dead-letter queue so it cannot block healthy messages. An admin can inspect parked messages and replay them from the console once the cause is fixed.
 - **Rate limit exceeded:** the shopper gets a clear `429` response with a retry-after hint, not a generic error.
 
 ### 7.3 Sequence diagram
@@ -142,14 +149,18 @@ sequenceDiagram
 
 ## 8. UI/UX requirements (admin dashboard)
 
-The dashboard is the one real UI in this system. Required views:
+The dashboard (the "operations console") is the one real UI in this system, and it is for administrators only. Views:
 
 | View | Contents |
 |---|---|
-| Orders | Live list of orders with status badges; filter by status; click into an order to see its full event timeline (created → reserved → paid → fulfilled/cancelled) with timestamps |
-| Inventory | Current stock per product; highlights low/out-of-stock items; shows active reservations against each product |
-| Payments / Ledger | Payment attempts with outcome, and ledger entries for a given order |
-| System health | Live request rate and error rate at a glance; link-out to Grafana for deeper metrics |
+| Overview | Is the system healthy right now: service health, queue depths, outbox lag, overdue orders |
+| Orders | Searchable list of orders with status badges; filter by status |
+| Order detail | One order's saga progress and a timeline merged from every service's records; trace link to Jaeger |
+| Live events | Filterable stream of every event on the bus, as it happens |
+| Payments / Ledger | Payment attempts with outcome, and the ledger entries behind them |
+| Inventory | Stock per product split into available, reserved and committed; reservations against each product |
+| Failures | Messages parked in dead-letter queues, with attempts and last error, and replay after confirmation |
+| Services | Health of each component, with link-outs to Grafana and RabbitMQ where available |
 
 All views update via WebSocket push (FR-6) — no manual refresh required.
 
@@ -188,12 +199,15 @@ All views update via WebSocket push (FR-6) — no manual refresh required.
 | M3 — Realtime & observability | WebSocket dashboard updates, OpenTelemetry, Prometheus/Grafana | FR-6 passes; a single order is traceable end-to-end |
 | M4 — Hardening & ship | Full test suite, CI gate, deployment | All FRs automated and passing in CI; system deployed |
 
+Status: M0 to M3 are complete, and the tests and CI gate from M4 are in place. The live deployment ([`DEPLOYMENT.md`](./DEPLOYMENT.md)) is the remaining M4 exit criterion.
+
 Detailed week-by-week engineering schedule is tracked separately outside this repository.
 
 ## 12. Open questions
 
 - ~~Exact enum values for order status~~ — **resolved (M1):** `pending`, `reserved`, `paid`, `fulfilled`, `cancelled`. See `ARCHITECTURE.md` §13.
-- Whether a minimal shopper-facing UI is worth building as a stretch item, or whether API-only (Postman collection / script) is sufficient for demo purposes. Leaning toward API-only + a good demo script, per non-goals above.
+- ~~Whether a shopper-facing UI is worth building~~ — **resolved:** API-only. Shopper traffic comes from `scripts/demo_scenarios.py` (happy path, multi-item, stock failure, idempotent replay, optional payment decline) and the console's test-order dialog.
+- Sign-in methods beyond email and password (for example Google). Not required for v1; revisit before the next project reuses this auth.
 
 ## 13. See also
 

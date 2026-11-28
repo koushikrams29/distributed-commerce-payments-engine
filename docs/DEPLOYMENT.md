@@ -104,6 +104,16 @@ python scripts/smoke_test.py --base-url https://koushik-commerce.duckdns.org
 
 It places an order and waits for it to be fulfilled while watching the live dashboard.
 
+## 9. Fill the console with demo traffic
+
+A new deployment has the two demo accounts and two demo products (created automatically when the Gateway and Inventory services start) but no orders, so the console starts empty. Nothing generates traffic on a schedule. To fill it with the main saga paths, run from your computer, with the same two passwords set as in step 8:
+
+```powershell
+python scripts/demo_scenarios.py --base-url https://koushik-commerce.duckdns.org
+```
+
+It places real orders through the public address: a normal order, a multi-item order, a stock failure and a replayed idempotency key. Do not add `--with-payment-fail` here; that option restarts a container on the machine running the script, so it only works against a local stack. Run the script again whenever you want fresh activity; it restocks the demo products itself when it needs to.
+
 ## Day-to-day operations
 
 All commands run on the server, from `distributed-commerce-payments-engine/infra`. A shortcut saves typing:
