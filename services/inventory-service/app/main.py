@@ -13,18 +13,18 @@ from app.core.db import SessionLocal, engine, get_db
 from app.events.consumers import start_inventory_event_consumers
 from app.services.inventory_service import InventoryService
 
-# Fixed IDs so local demos and Order Service tests can target known products.
+# Fixed IDs so local runs and Order Service tests can target known products.
 DEV_PRODUCTS = (
     {
         "id": "22222222-2222-2222-2222-222222222222",
-        "name": "Demo Widget",
-        "price": Decimal("100.00"),
+        "name": "Noise-Cancelling Headphones",
+        "price": Decimal("4999.00"),
         "stock_qty": 10,
     },
     {
         "id": "33333333-3333-3333-3333-333333333333",
-        "name": "Demo Gadget",
-        "price": Decimal("50.00"),
+        "name": "Insulated Steel Water Bottle",
+        "price": Decimal("899.00"),
         "stock_qty": 5,
     },
 )
@@ -41,7 +41,7 @@ def _seed_dev_products() -> None:
     try:
         service = InventoryService(db)
         for item in DEV_PRODUCTS:
-            existing = service.products.get_by_name(item["name"])
+            existing = service.products.get_by_id(uuid.UUID(item["id"]))
             if existing is not None:
                 continue
             product = Product(

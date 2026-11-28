@@ -28,7 +28,7 @@ def restock_product(
     db: Session = Depends(get_db),
     _admin: AccessTokenPayload = Depends(require_roles(Role.ADMIN)),
 ):
-    """Add available units so demos can recover after stock-failure scenarios."""
+    """Add available units so stock can be replenished after a shortage."""
     try:
         product = InventoryService(db).restock(product_id, add_qty=body.add_qty)
     except ProductNotFoundError as exc:

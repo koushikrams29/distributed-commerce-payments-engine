@@ -88,7 +88,7 @@ class InventoryService:
         return self.products.get_by_id(product_id)
 
     def restock(self, product_id: uuid.UUID, *, add_qty: int) -> Product:
-        """Add available units. Used by demos/ops after stock-failure scenarios."""
+        """Add available units, for operators replenishing stock after a shortage."""
         if add_qty < 1:
             raise ValueError("add_qty must be positive")
         product = self.products.get_by_id_for_update(product_id)

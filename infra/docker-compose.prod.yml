@@ -49,8 +49,8 @@ services:
 
   gateway:
     environment:
-      SEED_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD in infra/.env}
-      SEED_SHOPPER_PASSWORD: ${DEMO_SHOPPER_PASSWORD:?Set DEMO_SHOPPER_PASSWORD in infra/.env}
+      SEED_ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in infra/.env}
+      SEED_SHOPPER_PASSWORD: ${SHOPPER_PASSWORD:?Set SHOPPER_PASSWORD in infra/.env}
 
   postgres:
     ports: !reset []
