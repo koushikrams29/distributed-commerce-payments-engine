@@ -22,6 +22,38 @@ def _reserve(client: TestClient, product_id: uuid.UUID, qty: int) -> uuid.UUID:
     return order_id
 
 
+def test_admin_can_restock_available_units(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    product = seed_product(session_factory, stock_qty=1, name="Restock cable")
+
+    response = client.post(
+        f"/products/{product.id}/restock",
+        json={"add_qty": 4},
+        headers=auth_header(role=Role.ADMIN),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["stock_qty"] == 5
+    listed = client.get("/products", headers=auth_header(role=Role.ADMIN)).json()["items"]
+    match = next(item for item in listed if item["id"] == str(product.id))
+    assert match["stock_qty"] == 5
+
+
+def test_shopper_cannot_restock(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    product = seed_product(session_factory, stock_qty=1, name="Locked cable")
+
+    response = client.post(
+        f"/products/{product.id}/restock",
+        json={"add_qty": 10},
+        headers=auth_header(role=Role.SHOPPER),
+    )
+
+    assert response.status_code == 403
+
+
 def test_products_show_available_reserved_and_committed_units(
     client: TestClient, session_factory: sessionmaker[Session], engine: Engine
 ) -> None:

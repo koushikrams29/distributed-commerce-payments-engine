@@ -102,6 +102,17 @@ docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
 
 Open http://localhost:8080 and sign in as `admin@example.com` / `admin-pass-123`. Traces are at http://localhost:16686 (Jaeger) and metrics at http://localhost:3000 (Grafana). Running services on the host for development is described in [ARCHITECTURE §8](./docs/ARCHITECTURE.md#8-local-dev-environment).
 
+**Interview / demo traffic.** Seeds only create users and two products. Orders appear when real API calls run. Fill the console with the main saga paths:
+
+```bash
+pip install -r scripts/requirements.txt
+python scripts/demo_scenarios.py
+# optional payment-decline path (recreates local payment-service briefly):
+python scripts/demo_scenarios.py --with-payment-fail
+```
+
+That places real shopper orders through the Gateway (happy path, multi-item, stock failure, idempotent replay). Then walk Overview → order detail → Live events in the console.
+
 To put it on the internet over HTTPS on a free Oracle Cloud server, follow [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md): three scripts take a fresh Ubuntu machine to a running deployment.
 
 ## 9. Testing and CI

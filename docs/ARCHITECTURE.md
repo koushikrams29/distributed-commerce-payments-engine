@@ -10,28 +10,33 @@ Every major pattern has a **📘 Concept** callout explaining what it is and why
 
 ```mermaid
 graph TD
-    Client[React Admin Dashboard] -->|HTTPS + JWT| Gateway[Gateway Service]
+    Client[Commerce Ops console<br/>React via nginx] -->|HTTPS JWT /api /ws| Gateway[Gateway<br/>auth rate-limit proxy ops WS]
+    Gateway -->|token bucket| Redis[(Redis)]
     Gateway --> OrderSvc[Order Service]
     Gateway --> InventorySvc[Inventory Service]
-    OrderSvc -->|writes + outbox row, same txn| OrderDB[(Orders DB - Postgres)]
-    OrderDB -->|Outbox relay| MQ[[RabbitMQ]]
+    Gateway --> PaymentSvc[Payment Service]
+    Gateway --> RecoSvc[Recommendation Service]
+    OrderSvc -->|order plus outbox same txn| OrderDB[(orders DB)]
+    OrderDB -->|outbox relay| MQ[[RabbitMQ commerce.events]]
     MQ -->|order.created| InventorySvc
-    MQ -->|inventory.reserved / .failed| OrderSvc
-    MQ -->|charge.requested| PaymentSvc[Payment Service]
-    PaymentSvc -->|unique idempotency key + ledger| Ledger[(Ledger DB - Postgres)]
-    MQ -->|payment.succeeded / .failed| OrderSvc
-    MQ -->|payment.succeeded| NotificationSvc[Notification Service]
-    MQ -->|payment.succeeded| RecoSvc[Recommendation Service]
-    InventorySvc -->|row-level lock| InvDB[(Inventory DB - Postgres)]
-    Gateway -->|token bucket check| Redis[(Redis)]
-    OrderSvc -. OTLP spans .-> Jaeger[Jaeger]
-    InventorySvc -. OTLP spans .-> Jaeger
-    PaymentSvc -. OTLP spans .-> Jaeger
-    Prom[Prometheus] -. scrapes /metrics .-> OrderSvc
-    Prom -. scrapes /metrics .-> PaymentSvc
+    MQ -->|inventory.reserved or failed| OrderSvc
+    MQ -->|charge.requested| PaymentSvc
+    PaymentSvc -->|idempotent charge refund ledger| PayDB[(payments DB)]
+    MQ -->|payment.succeeded or failed| OrderSvc
+    MQ -->|order.paid / cancelled| InventorySvc
+    MQ -->|inventory.committed| OrderSvc
+    MQ -->|order.fulfilled| NotificationSvc[Notification Service]
+    MQ -->|payment.succeeded| RecoSvc
+    MQ -->|every event| Gateway
+    InventorySvc -->|row locks advisory lock| InvDB[(inventory DB)]
+    NotificationSvc --> NotifDB[(notifications DB)]
+    RecoSvc --> RecoDB[(recommendations DB)]
+    Gateway -.OTLP.-> Jaeger[Jaeger]
+    OrderSvc -.OTLP.-> Jaeger
+    Prom[Prometheus] -.scrapes.-> Gateway
     Grafana[Grafana] --> Prom
     Grafana --> Jaeger
-    Gateway <-->|WebSocket| Client
+    Gateway <-->|WebSocket live feed| Client
 ```
 
 ### 📘 Concept — Why split into microservices instead of one FastAPI app?
@@ -226,6 +231,7 @@ Queue names are validated against a strict pattern and must have a `.dlq` siblin
 | Method | Path | Auth | Request | Response |
 |---|---|---|---|---|
 | GET | `/products` | admin | — | `{items: [{id, name, price, stock_qty, reserved_qty, committed_qty}]}` — `stock_qty` is what can still be reserved (held units are already deducted); `reserved_qty` is held, `committed_qty` sold |
+| POST | `/products/{id}/restock` | admin | `{add_qty}` (positive int) | adds available units; used by demos after stock-failure scenarios |
 | GET | `/reservations` | admin | query: `order_id`, `status` (`held`, `committed`, `released`), `limit` (1–200) | reservation rows with product names, newest first |
 | GET | `/products/{id}` | authenticated | — | catalogue fields; `active_reservations` only included for admin |
 | POST | `/reservations` | authenticated | `{order_id, items: [{product_id, qty}]}` | `201` with held reservations; `409` if stock insufficient |
