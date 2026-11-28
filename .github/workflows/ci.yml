@@ -138,9 +138,9 @@ jobs:
       # The production files only run on the server, so check here that they still parse.
       - name: Validate the production overlay and Caddyfile
         env:
-          SITE_ADDRESS: demo.example.com
-          DEMO_ADMIN_PASSWORD: ci
-          DEMO_SHOPPER_PASSWORD: ci
+          SITE_ADDRESS: example.com
+          ADMIN_PASSWORD: ci
+          SHOPPER_PASSWORD: ci
           GRAFANA_ADMIN_PASSWORD: ci
         run: |
           docker compose -f docker-compose.yml -f docker-compose.app.yml -f docker-compose.prod.yml config --quiet

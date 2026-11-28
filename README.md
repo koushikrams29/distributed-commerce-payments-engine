@@ -6,13 +6,13 @@
 
 📄 **[Product Requirements (PRD)](./docs/PRD.md)** — what the system does, end-to-end user and failure flows, functional requirements.
 🏗️ **[Architecture & Technical Design](./docs/ARCHITECTURE.md)** — services, data model, API and event contracts, operations, and the full decisions log.
-🚀 **[Deployment guide](./docs/DEPLOYMENT.md)** — from a new Oracle Cloud account to a live HTTPS demo.
+🚀 **[Deployment guide](./docs/DEPLOYMENT.md)** — from a new Oracle Cloud account to a live HTTPS deployment.
 
 ## 1. What this is and why it exists
 
-An event-driven microservices backend that simulates the core of an e-commerce and payments system: order lifecycle, inventory reservation under concurrency, idempotent payments with a ledger, notifications, and co-purchase recommendations — plus an operations console that shows each saga as it happens and lets an operator act on failures. The services are wired together with the reliability patterns that separate a CRUD demo from a system that could survive production traffic: a transactional outbox, idempotency keys backed by unique constraints, row-level locking, bounded retries with dead-letter queues, rate limiting, and distributed tracing.
+An event-driven microservices backend that simulates the core of an e-commerce and payments system: order lifecycle, inventory reservation under concurrency, idempotent payments with a ledger, notifications, and co-purchase recommendations — plus an operations console that shows each saga as it happens and lets an operator act on failures. The services are wired together with the reliability patterns that separate a CRUD application from a system that could survive production traffic: a transactional outbox, idempotency keys backed by unique constraints, row-level locking, bounded retries with dead-letter queues, rate limiting, and distributed tracing.
 
-This project exists to prove one thing under adversarial interview questioning: **I can design and operate a coherent distributed system, not just six apps that happen to share a database.** Every service follows the same auth, observability, testing and deployment conventions on purpose — the goal is architectural depth, not surface area.
+This project exists to show, under close technical scrutiny, that **I can design and operate a coherent distributed system, not just six apps that happen to share a database.** Every service follows the same auth, observability, testing and deployment conventions on purpose — the goal is architectural depth, not surface area.
 
 **Status:** Phase 1 feature-complete — six services, the full saga with compensations, observability, container images, and a CI pipeline that ends with an end-to-end test of the running stack.
 
@@ -60,7 +60,7 @@ _Summarised here; the full log with reasoning (60+ entries) is in [`docs/ARCHITE
 
 | Decision | Why | Trade-off accepted |
 |---|---|---|
-| RabbitMQ over Kafka | Lower operational complexity for a first distributed system; still demonstrates outbox, retries and dead letters fully | No partitioned replay; documented as a possible v2 migration |
+| RabbitMQ over Kafka | Lower operational complexity for a first distributed system; still covers outbox, retries and dead letters fully | No partitioned replay; documented as a possible v2 migration |
 | Saga via orchestration, not choreography | One service owns the order's state machine, so the flow is readable and debuggable in one place | Order Service is a central coordinator |
 | Transactional outbox, not "write then publish" | An event is published if and only if the write committed — no ghost orders, no lost events | Events are delayed by the relay's polling interval |
 | Idempotency enforced by unique constraints | A check-then-insert races; only the database constraint is a real guarantee under concurrent retries | Callers must send a key; replays need an extra lookup |
@@ -102,16 +102,16 @@ docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
 
 Open http://localhost:8080 and sign in as `admin@example.com` / `admin-pass-123`. Traces are at http://localhost:16686 (Jaeger) and metrics at http://localhost:3000 (Grafana). Running services on the host for development is described in [ARCHITECTURE §8](./docs/ARCHITECTURE.md#8-local-dev-environment).
 
-**Interview / demo traffic.** Seeds only create users and two products. Orders appear when real API calls run. Fill the console with the main saga paths:
+**Generating traffic.** Seeds only create users and two products. Orders appear when real API calls run. To populate the console with the main saga paths:
 
 ```bash
 pip install -r scripts/requirements.txt
-python scripts/demo_scenarios.py
+python scripts/traffic_scenarios.py
 # optional payment-decline path (recreates local payment-service briefly):
-python scripts/demo_scenarios.py --with-payment-fail
+python scripts/traffic_scenarios.py --with-payment-fail
 ```
 
-That places real shopper orders through the Gateway (happy path, multi-item, stock failure, idempotent replay). Then walk Overview → order detail → Live events in the console.
+That places real shopper orders through the Gateway (happy path, multi-item, stock failure, idempotent replay). Then open Overview, an order's detail page, and Live events in the console.
 
 To put it on the internet over HTTPS on a free Oracle Cloud server, follow [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md): three scripts take a fresh Ubuntu machine to a running deployment.
 

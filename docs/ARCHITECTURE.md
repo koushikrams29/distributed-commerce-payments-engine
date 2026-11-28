@@ -41,7 +41,7 @@ graph TD
 
 ### 📘 Concept — Why split into microservices instead of one FastAPI app?
 
-Order, Inventory, and Payment have genuinely different consistency requirements: Inventory needs strict row-level locking under contention, Payment needs idempotency + a ledger, Notification can fail and silently retry without anyone caring. Splitting them forces you to solve *inter-service* consistency deliberately (the actual interview-relevant problem) instead of hiding everything behind one shared DB transaction. Each service below is an **independently deployable FastAPI app**, not a module — that distinction matters for how the scaffold (§7) and deployment (§9) are organized.
+Order, Inventory, and Payment have genuinely different consistency requirements: Inventory needs strict row-level locking under contention, Payment needs idempotency + a ledger, Notification can fail and silently retry without anyone caring. Splitting them forces you to solve *inter-service* consistency deliberately (the core distributed-systems problem) instead of hiding everything behind one shared DB transaction. Each service below is an **independently deployable FastAPI app**, not a module — that distinction matters for how the scaffold (§7) and deployment (§9) are organized.
 
 ## 2. Services and ownership
 
@@ -259,7 +259,7 @@ Queue names are validated against a strict pattern and must have a `.dlq` siblin
 | Method | Path | Auth | Request | Response |
 |---|---|---|---|---|
 | GET | `/products` | admin | — | `{items: [{id, name, price, stock_qty, reserved_qty, committed_qty}]}` — `stock_qty` is what can still be reserved (held units are already deducted); `reserved_qty` is held, `committed_qty` sold |
-| POST | `/products/{id}/restock` | admin | `{add_qty}` (positive int) | adds available units; used by demos after stock-failure scenarios |
+| POST | `/products/{id}/restock` | admin | `{add_qty}` (positive int) | adds available units; used to replenish stock after a shortage |
 | GET | `/reservations` | admin | query: `order_id`, `status` (`held`, `committed`, `released`), `limit` (1–200) | reservation rows with product names, newest first |
 | GET | `/products/{id}` | authenticated | — | catalogue fields; `active_reservations` only included for admin |
 | POST | `/reservations` | private (Gateway returns `404`; Order Service calls it directly) | `{order_id, items: [{product_id, qty}]}` | `201` with held reservations; `409` if stock insufficient |
@@ -410,11 +410,11 @@ A trace ID generated at the Gateway propagates through every HTTP call, queue me
 - **Secrets management:** local dev via a git-ignored `.env` file (see `.env.example` for required keys); production secrets live in the hosting platform's env var store — never committed.
 - **Rate limiting as a security control:** the token bucket limiter on `/auth/login` doubles as brute-force/credential-stuffing protection, not just general abuse prevention: the `auth` bucket (§4) allows a burst of 5 attempts per client IP, then one every 12 seconds.
 - **Relevant OWASP Top 10 coverage:** injection (parameterized queries via SQLAlchemy, never string-built SQL), broken authentication (short-lived access tokens + refresh rotation), security misconfiguration (no default credentials, secrets never in source control).
-- **Demo accounts** (when `SEED_DEV_USERS=true`, which the Compose overlay sets): the Gateway creates `shopper@example.com` and `admin@example.com` at startup if they do not exist, and never changes an existing account's password. Locally the passwords default to `shopper-pass-123` and `admin-pass-123`. In the live deployment `docker-compose.prod.yml` takes them from `DEMO_SHOPPER_PASSWORD` / `DEMO_ADMIN_PASSWORD`, which `scripts/deploy/create_env.sh` generates randomly, so the default passwords are never used on a public server. There is no sign-up flow; a real product would disable seeding and provision accounts properly.
+- **Seeded accounts** (when `SEED_DEV_USERS=true`, which the Compose overlay sets): the Gateway creates `shopper@example.com` and `admin@example.com` at startup if they do not exist, and never changes an existing account's password. Locally the passwords default to `shopper-pass-123` and `admin-pass-123`. In the live deployment `docker-compose.prod.yml` takes them from `SHOPPER_PASSWORD` / `ADMIN_PASSWORD`, which `scripts/deploy/create_env.sh` generates randomly, so the default passwords are never used on a public server. There is no sign-up flow; a real product would disable seeding and provision accounts properly.
 
 ## 7. Repo scaffold
 
-This is a **monorepo containing multiple independently-deployable services** — one git repo (per the "two repos, one per flagship project" rule), but internally structured so each service has its own Dockerfile, dependencies, and can be deployed/scaled independently. This is the standard real-world pattern for a microservices demo project — not a single `main.py` with everything crammed in, and not five separate repos either.
+This is a **monorepo containing multiple independently-deployable services** — one git repo (per the "two repos, one per flagship project" rule), but internally structured so each service has its own Dockerfile, dependencies, and can be deployed/scaled independently. This is the standard real-world pattern for a microservices project — not a single `main.py` with everything crammed in, and not five separate repos either.
 
 ```
 distributed-commerce-payments-engine/
@@ -510,7 +510,7 @@ distributed-commerce-payments-engine/
 ├── scripts/
 │   ├── lock_requirements.py            # regenerates every requirements lock with uv
 │   ├── smoke_test.py                   # end-to-end order through a running stack
-│   ├── demo_scenarios.py               # real API traffic: happy path, multi-item, stock failure, idempotent replay, optional payment decline
+│   ├── traffic_scenarios.py            # real API traffic: happy path, multi-item, stock failure, idempotent replay, optional payment decline
 │   ├── requirements.in/.txt            # dependencies for the scripts above
 │   └── deploy/
 │       ├── setup_server.sh             # Docker, log caps and firewall on a fresh Ubuntu server
@@ -546,7 +546,7 @@ This is what separates a "mature" codebase from a fresher one: **routers never c
 
 Copy `infra/.env.example` to `infra/.env` first. There are two ways to run the system:
 
-**Everything in containers** (a demo, or checking the images):
+**Everything in containers** (a production-like run, or checking the images):
 
 ```
 cd infra
@@ -569,7 +569,7 @@ Then open http://localhost:8080 and sign in as `admin@example.com` / `admin-pass
 
 ## 9. Deployment architecture
 
-The live demo runs the same Compose stack CI tests, on one always-on server (an Oracle Cloud "Always Free" ARM VM), with a third file on top:
+The public deployment runs the same Compose stack CI tests, on one always-on server (an Oracle Cloud "Always Free" ARM VM), with a third file on top:
 
 ```
 docker compose -f docker-compose.yml -f docker-compose.app.yml -f docker-compose.prod.yml up -d --build
@@ -586,7 +586,7 @@ graph LR
 
 - **One public entry point.** Caddy is the only container with host ports. It obtains and renews a Let's Encrypt certificate for `SITE_ADDRESS` (a free DuckDNS name), redirects HTTP to HTTPS and adds security headers. Postgres, RabbitMQ, Redis and Prometheus get no host ports at all (`!reset`); Grafana and Jaeger are bound to the server's loopback interface and reached through an SSH tunnel.
 - **Client addresses survive two proxies.** Caddy replaces any client-sent `X-Forwarded-For` with the real address; nginx accepts that header only from Caddy's fixed address on a dedicated `edge` network (`TRUSTED_PROXY`), then overwrites it for the Gateway. The per-IP login limit therefore sees each visitor, and a forged header — even from another container — is ignored.
-- **Secrets** live only in the server's `infra/.env`, generated by `scripts/deploy/create_env.sh` (hex, so they are safe inside connection URLs; file mode `600`). Postgres receives only its own three variables, not the whole file. RabbitMQ and Grafana use generated credentials instead of their defaults, and the demo accounts' passwords come from `DEMO_ADMIN_PASSWORD` / `DEMO_SHOPPER_PASSWORD`.
+- **Secrets** live only in the server's `infra/.env`, generated by `scripts/deploy/create_env.sh` (hex, so they are safe inside connection URLs; file mode `600`). Postgres receives only its own three variables, not the whole file. RabbitMQ and Grafana use generated credentials instead of their defaults, and the seeded accounts' passwords come from `ADMIN_PASSWORD` / `SHOPPER_PASSWORD`.
 - **Deploys** are `bash scripts/deploy/deploy.sh`: pull `main`, rebuild changed images on the server (native ARM builds — every base image is multi-architecture), run the migration jobs, restart what changed, prune old images. Migrations run as the one-off `<service>-migrate` jobs, never at service startup, where replicas would race.
 - **Server hygiene** (`scripts/deploy/setup_server.sh`): Docker from Docker's apt repository, container logs capped at 3 × 10 MB, and ports 80/443 opened in the host firewall that Oracle's images ship with.
 - Images listen on `$PORT` (defaulting to the service's local port), run as a non-root user, carry a `HEALTHCHECK` on `/health`, and install only the pinned runtime lock — so the same images also fit a per-service platform later.
@@ -665,7 +665,7 @@ Tests are written alongside each feature as it's built, not deferred to a dedica
 
 ## 12. Scalability & future considerations
 
-Out of scope for v1 (see PRD non-goals), but documented because this is exactly what gets asked about in interviews:
+Out of scope for v1 (see PRD non-goals), but documented because each one is a scaling question the design has to answer:
 
 - **Inventory contention:** move from single-row locking to sharding stock by `product_id`/region if specific products become hot spots.
 - **Ledger growth:** `ledger_entries` is append-only, so it partitions cleanly by time range for archival without touching live data.
@@ -677,7 +677,7 @@ Out of scope for v1 (see PRD non-goals), but documented because this is exactly 
 
 | Decision | Reasoning | Status |
 |---|---|---|
-| RabbitMQ over Kafka | Lower operational complexity for a first solo distributed system; still demonstrates outbox/retry/DLQ fully | ✅ Decided |
+| RabbitMQ over Kafka | Lower operational complexity for a first solo distributed system; still covers outbox/retry/DLQ fully | ✅ Decided |
 | Monorepo with per-service folders, not 5 separate repos | Keeps "one repo per flagship project" while still being independently deployable per service | ✅ Decided |
 | Saga via orchestration, not choreography | Easier to reason about/debug when implementing the pattern for the first time | ✅ Decided |
 | Layered structure (routers/services/repositories/models) in every service | Testability + separation of concerns; the actual difference between "mature" and "fresher" codebases | ✅ Decided |
@@ -748,12 +748,12 @@ Out of scope for v1 (see PRD non-goals), but documented because this is exactly 
 | A known payment key with a different order or amount is refused (`409` / `payment.failed`), not replayed | Answering with the stored payment would report another order's money; failing the order at once beats waiting for the reconciler to time it out | ✅ Decided |
 | Passwords over 72 bytes refused when hashing, rejected when verifying | bcrypt ignores everything past 72 bytes, and bcrypt 5 raises instead of truncating, which turned a long login password into a `500` | ✅ Decided |
 | CI coverage gate at 85% branch coverage per project | Catches a feature merged without tests while leaving room for startup wiring the fixtures replace; branch coverage, because line coverage counts an `if` as tested when only one side ever ran | ✅ Decided |
-| Live demo on one Oracle Cloud Always Free VM running Compose, not a per-service platform | Consumers and the reconciler must run continuously, which free tiers that sleep idle services cannot do; one VM runs the exact stack CI tests at no cost, while the per-service images stay ready for a platform later | ✅ Decided |
+| Public deployment on one Oracle Cloud Always Free VM running Compose, not a per-service platform | Consumers and the reconciler must run continuously, which free tiers that sleep idle services cannot do; one VM runs the exact stack CI tests at no cost, while the per-service images stay ready for a platform later | ✅ Decided |
 | Caddy in front of the dashboard's nginx for HTTPS | Automatic certificate issuance and renewal in a few lines; nginx keeps serving the build and proxying, unchanged between local and production | ✅ Decided |
 | nginx trusts `X-Forwarded-For` only from Caddy's fixed address | Trusting the whole Docker network would include the bridge gateway the host uses; one address means only the TLS proxy can name the client | ✅ Decided |
 | Grafana and Jaeger reachable only through an SSH tunnel | Jaeger has no authentication and traces contain SQL; keeping both off the internet costs nothing for a solo operator | ✅ Decided |
 
 ## 14. Risks
 
-- The demo runs on a single VM: a server outage takes it offline, and Oracle may reclaim Always Free instances it considers idle. Mitigation: the deploy is two commands on a new VM, and `docker compose up` locally always works as a fallback.
+- The deployment runs on a single VM: a server outage takes it offline, and Oracle may reclaim Always Free instances it considers idle. Mitigation: the deploy is two commands on a new VM, and `docker compose up` locally always works as a fallback.
 - Recommendation Service scope creep — keep it deliberately minimal, it's explicitly not the point of this project (see PRD non-goals).

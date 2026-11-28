@@ -12,7 +12,7 @@
 | Version | Date | Changes |
 |---|---|---|
 | v1 | Week 0 | Initial draft — scope, flows, requirements defined before any code exists |
-| v2 | 2026-11-28 | Synced with the built system: operations console views, refund and unknown-payment recovery, dead-letter handling, demo traffic, milestone status. Requirements FR-1 to FR-10 unchanged. |
+| v2 | 2026-11-28 | Synced with the built system: operations console views, refund and unknown-payment recovery, dead-letter handling, traffic scenarios, milestone status. Requirements FR-1 to FR-10 unchanged. |
 
 ---
 
@@ -70,7 +70,7 @@ This is not a storefront. There's no product browsing UI, no cart persistence, n
 | Admin | trace a single order across every service it touched | I can debug one failed order without grepping five log files |
 | Admin | see at a glance whether every service, the database, the broker and Redis are healthy, and whether any order is overdue | I know the system is fine before I look at any single order |
 | Admin | inspect messages that failed repeatedly and replay them after a fix | a failure that needs a human is visible and recoverable, not silently lost |
-| Admin | restock a product through the API | demo traffic that exhausted stock can be repeated without resetting the database |
+| Admin | restock a product through the API | a shortage can be cleared without resetting the database, so the system keeps taking orders |
 
 ## 7. End-to-end flow
 
@@ -206,7 +206,7 @@ Detailed week-by-week engineering schedule is tracked separately outside this re
 ## 12. Open questions
 
 - ~~Exact enum values for order status~~ — **resolved (M1):** `pending`, `reserved`, `paid`, `fulfilled`, `cancelled`. See `ARCHITECTURE.md` §13.
-- ~~Whether a shopper-facing UI is worth building~~ — **resolved:** API-only. Shopper traffic comes from `scripts/demo_scenarios.py` (happy path, multi-item, stock failure, idempotent replay, optional payment decline) and the console's test-order dialog.
+- ~~Whether a shopper-facing UI is worth building~~ — **resolved:** API-only. Shopper traffic comes from `scripts/traffic_scenarios.py` (happy path, multi-item, stock failure, idempotent replay, optional payment decline) and the console's test-order dialog.
 - Sign-in methods beyond email and password (for example Google). Not required for v1; revisit before the next project reuses this auth.
 
 ## 13. See also

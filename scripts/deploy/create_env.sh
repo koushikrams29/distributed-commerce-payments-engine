@@ -23,8 +23,8 @@ sed -i "s|^SITE_ADDRESS=$|SITE_ADDRESS=${site_address}|" .env
 for key in POSTGRES_PASSWORD RABBITMQ_PASSWORD JWT_SECRET GRAFANA_ADMIN_PASSWORD; do
   sed -i "s|^${key}=$|${key}=$(openssl rand -hex 24)|" .env
 done
-# Shorter, because you may share them as the public demo login.
-for key in DEMO_ADMIN_PASSWORD DEMO_SHOPPER_PASSWORD; do
+# Shorter, because you may share them as the public login for the seeded accounts.
+for key in ADMIN_PASSWORD SHOPPER_PASSWORD; do
   sed -i "s|^${key}=$|${key}=$(openssl rand -hex 8)|" .env
 done
 
@@ -36,6 +36,6 @@ fi
 
 value() { grep "^$1=" .env | cut -d= -f2-; }
 echo "Wrote infra/.env (readable only by you). Keep a copy somewhere safe."
-echo "Dashboard login:  admin@example.com / $(value DEMO_ADMIN_PASSWORD)"
-echo "Shopper login:    shopper@example.com / $(value DEMO_SHOPPER_PASSWORD)"
+echo "Dashboard login:  admin@example.com / $(value ADMIN_PASSWORD)"
+echo "Shopper login:    shopper@example.com / $(value SHOPPER_PASSWORD)"
 echo "Grafana login:    admin / $(value GRAFANA_ADMIN_PASSWORD)"

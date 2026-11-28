@@ -128,7 +128,7 @@ services:
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/payment_service
       JWT_SECRET: *jwt-secret
-      # Demo/script override: success | failure | timeout
+      # Test override used by traffic_scenarios.py: success | failure | timeout
       MOCK_PAYMENT_OUTCOME: ${MOCK_PAYMENT_OUTCOME:-success}
     depends_on:
       <<: *infrastructure

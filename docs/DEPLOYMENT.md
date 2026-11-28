@@ -1,4 +1,4 @@
-# Deploying the live demo
+# Deploying to a public server
 
 This puts the whole system on the internet at an `https://` address, on a free Oracle Cloud server. You need about an hour, most of it waiting. No prior cloud experience is assumed.
 
@@ -28,7 +28,7 @@ In the Oracle Cloud console, open the menu → **Compute** → **Instances** →
 
 | Setting | Value |
 |---|---|
-| Name | `commerce-demo` |
+| Name | `commerce-server` |
 | Image | **Canonical Ubuntu 24.04** (choose *Change image*) |
 | Shape | *Change shape* → **Ampere** → `VM.Standard.A1.Flex`, **2 OCPUs, 12 GB memory** |
 | Networking | *Create new virtual cloud network* and *Create new public subnet*; make sure **Assign a public IPv4 address** is on |
@@ -37,7 +37,7 @@ In the Oracle Cloud console, open the menu → **Compute** → **Instances** →
 
 Choose **Create**. After a minute or two the instance shows **Running**; copy its **Public IP address**.
 
-> **"Out of capacity"?** Free ARM servers are popular. Try a different *availability domain* in the placement section, try again a few hours later, or start with 1 OCPU / 6 GB (enough for the demo).
+> **"Out of capacity"?** Free ARM servers are popular. Try a different *availability domain* in the placement section, try again a few hours later, or start with 1 OCPU / 6 GB (enough to run the stack, with less headroom).
 
 ## 4. Open ports 80 and 443 in Oracle's firewall
 
@@ -97,22 +97,22 @@ Open the address in a browser and sign in with the dashboard login that `create_
 
 ```powershell
 pip install -r scripts/requirements.txt
-$env:DEMO_ADMIN_PASSWORD = "<dashboard password>"
-$env:DEMO_SHOPPER_PASSWORD = "<shopper password>"
+$env:ADMIN_PASSWORD = "<admin password>"
+$env:SHOPPER_PASSWORD = "<shopper password>"
 python scripts/smoke_test.py --base-url https://koushik-commerce.duckdns.org
 ```
 
 It places an order and waits for it to be fulfilled while watching the live dashboard.
 
-## 9. Fill the console with demo traffic
+## 9. Generate initial traffic
 
-A new deployment has the two demo accounts and two demo products (created automatically when the Gateway and Inventory services start) but no orders, so the console starts empty. Nothing generates traffic on a schedule. To fill it with the main saga paths, run from your computer, with the same two passwords set as in step 8:
+A new deployment has the two seeded accounts and two seeded products (created automatically when the Gateway and Inventory services start) but no orders, so the console starts empty. Nothing generates traffic on a schedule. To populate the console with the main saga paths, run from your computer, with the same two passwords set as in step 8:
 
 ```powershell
-python scripts/demo_scenarios.py --base-url https://koushik-commerce.duckdns.org
+python scripts/traffic_scenarios.py --base-url https://koushik-commerce.duckdns.org
 ```
 
-It places real orders through the public address: a normal order, a multi-item order, a stock failure and a replayed idempotency key. Do not add `--with-payment-fail` here; that option restarts a container on the machine running the script, so it only works against a local stack. Run the script again whenever you want fresh activity; it restocks the demo products itself when it needs to.
+It places real orders through the public address: a normal order, a multi-item order, a stock failure and a replayed idempotency key. Do not add `--with-payment-fail` here; that option restarts a container on the machine running the script, so it only works against a local stack. Run the script again whenever you want fresh activity; it restocks the products itself when it needs to.
 
 ## Day-to-day operations
 
@@ -147,6 +147,6 @@ The local ports differ from the usual 3000/16686 so they never clash with a stac
 | The address does not load at all | The two ingress rules from step 4; `sudo iptables -L INPUT` should list ACCEPT rules for ports 80 and 443 above the REJECT rule (re-run `setup_server.sh`) |
 | Certificate or "not secure" errors | DuckDNS must point at the server's current IP; `dc logs caddy` shows why issuance failed. Caddy retries on its own once the name resolves |
 | `deploy.sh` stops with an unhealthy container | `dc ps` shows which; `dc logs <service>` shows why |
-| Login says the password is wrong | Demo passwords apply only when the accounts are first created; use the ones `create_env.sh` printed |
+| Login says the password is wrong | Seeded passwords apply only when the accounts are first created; use the ones `create_env.sh` printed |
 
 **Keeping the server:** Oracle may reclaim Always Free servers that stay almost completely idle for a week. Upgrading the account to *Pay As You Go* (Billing → Upgrade) exempts it, and resources within the Always Free limits remain free — read Oracle's current terms before you do.

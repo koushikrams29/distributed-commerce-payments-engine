@@ -1,26 +1,26 @@
-"""Fill a running stack with real orders that cover the main demo paths.
+"""Generate real order traffic through a running stack.
 
     # Local Compose (dashboard on :8080)
-    python scripts/demo_scenarios.py
+    python scripts/traffic_scenarios.py
 
     # Against a deployed URL
-    $env:DEMO_ADMIN_PASSWORD = "..."
-    $env:DEMO_SHOPPER_PASSWORD = "..."
-    python scripts/demo_scenarios.py --base-url https://your-domain
+    $env:ADMIN_PASSWORD = "..."
+    $env:SHOPPER_PASSWORD = "..."
+    python scripts/traffic_scenarios.py --base-url https://your-domain
 
-Scenarios (all place real API traffic through the Gateway — not fake DB rows):
+Scenarios (all place real API traffic through the Gateway, not database rows):
 
   happy       Shopper order that fulfils end-to-end
   multi       Two-line order (feeds recommendation co-purchase counts)
-  stock_fail  Order for more units than available → cancelled, no charge
-  idempotent  Same idempotency key twice → one order, one charge
+  stock_fail  Order for more units than available, cancelled, no charge
+  idempotent  Same idempotency key twice, giving one order and one charge
   payment_fail
               Temporarily sets MOCK_PAYMENT_OUTCOME=failure on the local
               payment-service container, places an order that cancels, then
               restores success. Skipped unless --with-payment-fail and Docker
               Compose project commerce-local is available.
 
-After stock_fail the script restocks Demo Gadget so the catalogue stays usable.
+After stock_fail the script restocks the second product so the catalogue stays usable.
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ import httpx
 
 SHOPPER = (
     "shopper@example.com",
-    os.environ.get("DEMO_SHOPPER_PASSWORD", "shopper-pass-123"),
+    os.environ.get("SHOPPER_PASSWORD", "shopper-pass-123"),
 )
 ADMIN = (
     "admin@example.com",
-    os.environ.get("DEMO_ADMIN_PASSWORD", "admin-pass-123"),
+    os.environ.get("ADMIN_PASSWORD", "admin-pass-123"),
 )
 
 WIDGET_ID = "22222222-2222-2222-2222-222222222222"
@@ -64,7 +64,7 @@ COMPOSE = [
 ]
 
 
-class DemoFailure(Exception):
+class TrafficFailure(Exception):
     pass
 
 
@@ -73,7 +73,7 @@ def ok(message: str) -> None:
 
 
 def fail(message: str) -> None:
-    raise DemoFailure(message)
+    raise TrafficFailure(message)
 
 
 def login(client: httpx.Client, email: str, password: str) -> str:
@@ -117,7 +117,7 @@ def place_order(
     items: list[dict[str, Any]],
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    key = idempotency_key or f"demo-{uuid.uuid4()}"
+    key = idempotency_key or f"traffic-{uuid.uuid4()}"
     response = client.post(
         "/api/v1/orders",
         headers=auth(shopper_token),
@@ -150,7 +150,7 @@ def product_stock(client: httpx.Client, admin_token: str, product_id: str) -> in
     for item in response.json()["items"]:
         if item["id"] == product_id:
             return int(item["stock_qty"])
-    fail(f"product {product_id} missing — is SEED_DEV_PRODUCTS enabled?")
+    fail(f"product {product_id} missing; is SEED_DEV_PRODUCTS enabled?")
     raise AssertionError
 
 
@@ -237,7 +237,7 @@ def scenario_stock_fail(
         if body.get("status") == "succeeded":
             fail("stock_fail must not leave a succeeded charge")
     restock(client, admin, GADGET_ID, max(5, available))
-    ok(f"stock_fail cancelled order={order['id']} (restocked gadget afterward)")
+    ok(f"stock_fail cancelled order={order['id']} (restocked the second product afterward)")
     return ScenarioResult("stock_fail", order["id"], status)
 
 
@@ -245,7 +245,7 @@ def scenario_idempotent(
     client: httpx.Client, shopper: str, admin: str, timeout: float
 ) -> ScenarioResult:
     restock(client, admin, WIDGET_ID, 2)
-    key = f"demo-idem-{uuid.uuid4()}"
+    key = f"traffic-idem-{uuid.uuid4()}"
     first = place_order(
         client,
         shopper,
@@ -318,7 +318,7 @@ def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run real Gateway traffic for interview/demo scenarios."
+        description="Generate real Gateway order traffic across the main saga paths."
     )
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
     parser.add_argument("--timeout", type=float, default=90)
@@ -345,14 +345,14 @@ def main() -> None:
             timeout=args.timeout,
             names=names,
         )
-    except DemoFailure as error:
+    except TrafficFailure as error:
         sys.exit(f"FAIL  {error}")
     print()
-    print("Demo scenarios passed:")
+    print("Scenarios passed:")
     for item in results:
         print(f"  - {item.name:12} {item.status:10} order={item.order_id}")
     print()
-    print("Open the console Overview / Orders / Live events to walk the interview demo.")
+    print("Open the console Overview, Orders and Live events pages to see the activity.")
 
 
 if __name__ == "__main__":
