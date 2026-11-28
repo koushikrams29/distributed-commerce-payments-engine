@@ -86,7 +86,9 @@ outbox
   aggregate_id    UUID
   event_type      VARCHAR
   payload_json    JSONB
+  trace_context   JSONB NULL         -- W3C trace context of the writing transaction, so the relay's publish joins the request's trace
   published_at    TIMESTAMPTZ NULL   -- NULL = not yet relayed
+  created_at      TIMESTAMPTZ
 
 products
   id              UUID PK
@@ -111,10 +113,12 @@ payments
   amount            NUMERIC(12,2)
   gateway_reference VARCHAR                 -- provider operation reference, when known
   last_error        VARCHAR                 -- bounded diagnostic for unresolved attempts
+  context_json      JSON NULL               -- request context kept for the saga reply (the order's items, echoed in payment.succeeded)
   outcome_reported_at TIMESTAMPTZ           -- null until the saga reply is published
   created_at        TIMESTAMPTZ
   updated_at        TIMESTAMPTZ
   -- unique index: (idempotency_key) — enforces FR-3 at the DB level, not just app logic
+  -- CHECK: amount > 0; status IN (pending, unknown, succeeded, failed, refunded)
 
 refund_attempts
   id                  UUID PK
@@ -131,9 +135,11 @@ refund_attempts
 ledger_entries
   id              UUID PK
   payment_id      UUID FK -> payments.id    -- real FK: same database
-  direction       VARCHAR(10)               -- debit | credit
-  amount          NUMERIC(12,2)
+  direction       VARCHAR(10)               -- debit | credit (DB CHECK)
+  amount          NUMERIC(12,2)             -- CHECK > 0
   created_at      TIMESTAMPTZ
+  -- unique constraint: (payment_id, direction) — at most one debit and one credit per payment,
+  --   so a replayed charge or refund can never double-post to the ledger
 
 notifications
   id              UUID PK
@@ -148,6 +154,26 @@ co_purchase_counts
   product_id_b    UUID
   count           INTEGER
   -- unique index: (product_id_a, product_id_b)
+
+recorded_orders                             -- Recommendation Service: makes the consumer idempotent
+  order_id        UUID PK                   -- NO FK: orders is owned by Order Service
+  recorded_at     TIMESTAMPTZ
+  -- an order is counted once; a redelivered payment.succeeded finds its row and does nothing
+
+users                                       -- Gateway Service
+  id              UUID PK
+  email           VARCHAR(255) NOT NULL UNIQUE
+  password_hash   VARCHAR(255) NOT NULL     -- bcrypt
+  role            VARCHAR(20)               -- shopper | admin
+  created_at      TIMESTAMPTZ
+
+refresh_tokens                              -- Gateway Service
+  id              UUID PK
+  user_id         UUID FK -> users.id       -- real FK: same database
+  token_hash      VARCHAR(64) NOT NULL UNIQUE   -- SHA-256 of the opaque token; the raw token is never stored
+  expires_at      TIMESTAMPTZ
+  revoked_at      TIMESTAMPTZ NULL          -- set on rotation or revocation
+  created_at      TIMESTAMPTZ
 ```
 
 ### 📘 Concept — Why some references are foreign keys and others aren't
@@ -156,13 +182,15 @@ A foreign key can only be enforced against a table in the **same database**. Sin
 
 That's not a shortcut, it's the defining constraint of this architecture: giving up database-enforced integrity across services is exactly *why* we need the saga pattern, compensating actions, and the outbox. If one database with foreign keys could keep everything consistent, none of those patterns would be necessary.
 
-Status columns are stored as `VARCHAR` with the allowed values enforced in application code, rather than as native Postgres `ENUM` types. Native enums require an `ALTER TYPE` migration to add a single new value, which is needlessly painful; `VARCHAR` + an application-level enum keeps schema changes cheap while still giving one authoritative list of valid values in the code.
+Status columns are stored as `VARCHAR`, not as native Postgres `ENUM` types. Native enums require an `ALTER TYPE` migration to add a single new value, which is needlessly painful; `VARCHAR` keeps schema changes cheap while the application enum stays the one authoritative list of valid values. The Inventory and Payment databases additionally carry `CHECK` constraints for their status values, amounts and quantities, so a bad write fails in the database as well. `orders.status` is still checked in application code only, a known limit.
 
 ## 4. API contracts
 
 All routes below are served through the Gateway (`/api/v1/...`), which proxies to the owning service after auth + rate-limit checks. Exact request/response field names may be refined once implemented — this is the contract we build against, not a guarantee it never changes.
 
-The Gateway (port 8001) maps the first path segment to a service: `orders` → Order (8000); `products`, `reservations` → Inventory (8002); `charges`, `payments` → Payment (8003); `recommendations` → Recommendation (8005). For example, `GET /api/v1/orders/123` is forwarded as `GET /orders/123`. The Gateway rejects missing or invalid tokens with `401` before forwarding; role checks happen in the owning service. If the downstream service is unreachable the Gateway returns `502`, and `504` if it times out (`PROXY_TIMEOUT_SECONDS`).
+The Gateway (port 8001) maps the first path segment to a service: `orders` → Order (8000); `products`, `reservations` → Inventory (8002); `charges`, `payments` → Payment (8003); `recommendations` → Recommendation (8005). For example, `GET /api/v1/orders/123` is forwarded as `GET /orders/123`. **Private commands.** Only `GET` requests to `charges` and `reservations` are forwarded. Any other method on those two resources returns `404` at the Gateway, because those commands exist for the Order Service's private HTTP fallback (`USE_EVENT_BUS=false`) and a valid shopper token must not turn them into public payment or stock mutation APIs. The Payment and Inventory tables below mark these routes as private.
+
+The Gateway rejects missing or invalid tokens with `401` before forwarding; role checks happen in the owning service. If the downstream service is unreachable the Gateway returns `502`, and `504` if it times out (`PROXY_TIMEOUT_SECONDS`).
 
 **Rate limiting (FR-7).** Token buckets in Redis, checked after the token is validated and before anything is forwarded:
 
@@ -178,7 +206,7 @@ Responses carry `X-RateLimit-Limit` and `X-RateLimit-Remaining`; a rejected requ
 | Method | Path | Auth | Request | Response |
 |---|---|---|---|---|
 | POST | `/api/v1/auth/login` | none | `{email, password}` | `{access_token, refresh_token}` |
-| POST | `/api/v1/auth/refresh` | refresh token | `{refresh_token}` | `{access_token}` |
+| POST | `/api/v1/auth/refresh` | refresh token | `{refresh_token}` | `{access_token, refresh_token}` — the presented refresh token is revoked and a new one issued (rotation); concurrent refreshes with the same token produce exactly one winner |
 | WS | `/ws/dashboard` | admin JWT (first frame) | see below | live stream of every bus event |
 
 ### Live dashboard (FR-6)
@@ -234,9 +262,9 @@ Queue names are validated against a strict pattern and must have a `.dlq` siblin
 | POST | `/products/{id}/restock` | admin | `{add_qty}` (positive int) | adds available units; used by demos after stock-failure scenarios |
 | GET | `/reservations` | admin | query: `order_id`, `status` (`held`, `committed`, `released`), `limit` (1–200) | reservation rows with product names, newest first |
 | GET | `/products/{id}` | authenticated | — | catalogue fields; `active_reservations` only included for admin |
-| POST | `/reservations` | authenticated | `{order_id, items: [{product_id, qty}]}` | `201` with held reservations; `409` if stock insufficient |
-| POST | `/reservations/{order_id}/release` | authenticated | — | restores held stock for that order; no-op once committed |
-| POST | `/reservations/{order_id}/commit` | authenticated | — | marks held stock `committed` (paid for, never released); idempotent |
+| POST | `/reservations` | private (Gateway returns `404`; Order Service calls it directly) | `{order_id, items: [{product_id, qty}]}` | `201` with held reservations; `409` if stock insufficient |
+| POST | `/reservations/{order_id}/release` | private (as above) | — | restores held stock for that order; no-op once committed |
+| POST | `/reservations/{order_id}/commit` | private (as above) | — | marks held stock `committed` (paid for, never released); idempotent |
 
 With `USE_EVENT_BUS=true`, reserve, commit and release run via RabbitMQ events; with `USE_EVENT_BUS=false` (CI), Order Service calls these HTTP endpoints directly. Reservation rows are locked during commit and release, so the two cannot both succeed for one order. A replayed reservation for an order that already has reservations — in any status — returns the existing rows instead of deducting stock again.
 
@@ -376,13 +404,13 @@ A trace ID generated at the Gateway propagates through every HTTP call, queue me
 
 ## 6. Security design
 
-- **AuthN:** JWT access + opaque refresh tokens issued by the Gateway via an OAuth2-compatible password flow (`OAuth2PasswordRequestForm`). Access tokens are short-lived HS256 JWTs; refresh tokens are random strings stored only as SHA-256 hashes and rotated on every use.
-- **AuthZ:** Two roles, `shopper` and `admin`, carried as a claim in the JWT. Admin-only endpoints (dashboard reads, full order/payment lists) are enforced by a FastAPI dependency that checks the role claim — not by trusting the frontend to hide buttons.
+- **AuthN:** JWT access + opaque refresh tokens issued by the Gateway via an OAuth2-compatible password flow (`OAuth2PasswordRequestForm`). Access tokens are short-lived HS256 JWTs; refresh tokens are random strings stored only as SHA-256 hashes and rotated on every use. Rotation locks the token row (`SELECT ... FOR UPDATE`), so two concurrent refreshes with one token cannot both succeed. The access token also carries the user's `email`, used only to show who is signed in; no service makes an authorization decision from it.
+- **AuthZ:** Two roles, `shopper` and `admin`, carried as a claim in the JWT. The console accepts only admin sessions, which is a usability check; the services enforce roles themselves. Admin-only endpoints (dashboard reads, full order/payment lists) are enforced by a FastAPI dependency that checks the role claim — not by trusting the frontend to hide buttons.
 - **Defense in depth:** downstream services (Order, Inventory, Payment, Recommendation) verify the JWT themselves via `libs/common` (`commerce_common.auth`), rather than blindly trusting requests forwarded by the Gateway. A service is never exploitable by being called directly, bypassing the Gateway.
 - **Secrets management:** local dev via a git-ignored `.env` file (see `.env.example` for required keys); production secrets live in the hosting platform's env var store — never committed.
 - **Rate limiting as a security control:** the token bucket limiter on `/auth/login` doubles as brute-force/credential-stuffing protection, not just general abuse prevention: the `auth` bucket (§4) allows a burst of 5 attempts per client IP, then one every 12 seconds.
 - **Relevant OWASP Top 10 coverage:** injection (parameterized queries via SQLAlchemy, never string-built SQL), broken authentication (short-lived access tokens + refresh rotation), security misconfiguration (no default credentials, secrets never in source control).
-- **Dev seed users** (when `SEED_DEV_USERS=true`): `shopper@example.com` / `shopper-pass-123` and `admin@example.com` / `admin-pass-123`. Local only — never enable in production.
+- **Demo accounts** (when `SEED_DEV_USERS=true`, which the Compose overlay sets): the Gateway creates `shopper@example.com` and `admin@example.com` at startup if they do not exist, and never changes an existing account's password. Locally the passwords default to `shopper-pass-123` and `admin-pass-123`. In the live deployment `docker-compose.prod.yml` takes them from `DEMO_SHOPPER_PASSWORD` / `DEMO_ADMIN_PASSWORD`, which `scripts/deploy/create_env.sh` generates randomly, so the default passwords are never used on a public server. There is no sign-up flow; a real product would disable seeding and provision accounts properly.
 
 ## 7. Repo scaffold
 
@@ -392,20 +420,25 @@ This is a **monorepo containing multiple independently-deployable services** —
 distributed-commerce-payments-engine/
 ├── docs/
 │   ├── PRD.md
-│   └── ARCHITECTURE.md
+│   ├── ARCHITECTURE.md
+│   └── DEPLOYMENT.md
 ├── services/
 │   ├── gateway/
 │   │   ├── app/
 │   │   │   ├── main.py                 # FastAPI app instance, middleware, startup/shutdown
 │   │   │   ├── api/
+│   │   │   │   ├── rate_limit.py       # token bucket dependencies (api and auth buckets)
 │   │   │   │   └── routers/
 │   │   │   │       ├── auth.py         # /auth/login, /auth/refresh
-│   │   │   │       └── ws.py           # WebSocket hub for dashboard
-│   │   │   ├── core/
-│   │   │   │   ├── config.py           # env-based settings (pydantic-settings)
-│   │   │   │   ├── security.py         # JWT issue/verify, RBAC dependency
-│   │   │   │   └── rate_limit.py       # token bucket dependency
-│   │   │   └── proxy/                  # forwards requests to downstream services
+│   │   │   │       ├── proxy.py        # /api/v1/{resource}/... forwarded to the owning service
+│   │   │   │       ├── ops.py          # /ops/* health, queues, dead letters (admin only)
+│   │   │   │       └── dashboard.py    # /ws/dashboard WebSocket
+│   │   │   ├── core/                   # config, db session, shared HTTP client, metrics
+│   │   │   ├── models/                 # users, refresh_tokens
+│   │   │   ├── schemas/                # auth and ops DTOs
+│   │   │   ├── repositories/           # auth_repository.py
+│   │   │   ├── services/               # auth_service, proxy_service, rate_limiter, ops_service
+│   │   │   └── realtime/               # event relay and the WebSocket hub
 │   │   ├── tests/
 │   │   ├── Dockerfile                  # built from the repo root (needs libs/common)
 │   │   ├── requirements.in             # direct dependencies, edited by hand
@@ -461,6 +494,11 @@ distributed-commerce-payments-engine/
 ├── infra/
 │   ├── docker-compose.yml              # postgres, redis, rabbitmq, jaeger, prometheus, grafana
 │   ├── docker-compose.app.yml          # overlay: every service, its migration job, the dashboard
+│   ├── docker-compose.prod.yml         # overlay for the live server: Caddy, closed ports, generated secrets
+│   ├── .env.example                    # local settings
+│   ├── .env.production.example         # template that scripts/deploy/create_env.sh fills with generated secrets
+│   ├── caddy/Caddyfile                 # HTTPS, security headers, forwards to the dashboard's nginx
+│   ├── postgres/init-databases.sql     # creates one database per service
 │   ├── prometheus/
 │   │   ├── prometheus.yml              # scrape config; targets come from targets/
 │   │   ├── targets/                    # host.yml (uvicorn on the host) or compose.yml (containers)
@@ -471,7 +509,13 @@ distributed-commerce-payments-engine/
 │
 ├── scripts/
 │   ├── lock_requirements.py            # regenerates every requirements lock with uv
-│   └── smoke_test.py                   # end-to-end order through a running stack
+│   ├── smoke_test.py                   # end-to-end order through a running stack
+│   ├── demo_scenarios.py               # real API traffic: happy path, multi-item, stock failure, idempotent replay, optional payment decline
+│   ├── requirements.in/.txt            # dependencies for the scripts above
+│   └── deploy/
+│       ├── setup_server.sh             # Docker, log caps and firewall on a fresh Ubuntu server
+│       ├── create_env.sh               # writes infra/.env with generated secrets
+│       └── deploy.sh                   # pull main, build, migrate, restart what changed
 │
 ├── .github/
 │   └── workflows/
