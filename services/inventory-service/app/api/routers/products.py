@@ -7,8 +7,8 @@ from commerce_common.auth import AccessTokenPayload, Role
 
 from app.core.db import get_db
 from app.core.security import get_current_user, require_roles
-from app.schemas.inventory import ProductDetail, ProductListResponse
-from app.services.inventory_service import InventoryService
+from app.schemas.inventory import ProductDetail, ProductListResponse, ProductRead, RestockRequest
+from app.services.inventory_service import InventoryService, ProductNotFoundError
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -19,6 +19,23 @@ def list_products(
     _admin: AccessTokenPayload = Depends(require_roles(Role.ADMIN)),
 ):
     return ProductListResponse(items=InventoryService(db).list_product_stock())
+
+
+@router.post("/{product_id}/restock", response_model=ProductRead)
+def restock_product(
+    product_id: uuid.UUID,
+    body: RestockRequest,
+    db: Session = Depends(get_db),
+    _admin: AccessTokenPayload = Depends(require_roles(Role.ADMIN)),
+):
+    """Add available units so demos can recover after stock-failure scenarios."""
+    try:
+        product = InventoryService(db).restock(product_id, add_qty=body.add_qty)
+    except ProductNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    return ProductRead.model_validate(product)
 
 
 @router.get("/{product_id}", response_model=ProductDetail)

@@ -87,6 +87,18 @@ class InventoryService:
     def get_product(self, product_id: uuid.UUID) -> Product | None:
         return self.products.get_by_id(product_id)
 
+    def restock(self, product_id: uuid.UUID, *, add_qty: int) -> Product:
+        """Add available units. Used by demos/ops after stock-failure scenarios."""
+        if add_qty < 1:
+            raise ValueError("add_qty must be positive")
+        product = self.products.get_by_id_for_update(product_id)
+        if product is None:
+            raise ProductNotFoundError(product_id)
+        product.stock_qty += add_qty
+        self.db.commit()
+        self.db.refresh(product)
+        return product
+
     def list_active_reservations(
         self, product_id: uuid.UUID
     ) -> list[StockReservation]:

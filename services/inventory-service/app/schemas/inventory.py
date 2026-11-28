@@ -59,6 +59,10 @@ class ProductListResponse(BaseModel):
     items: list[ProductStock]
 
 
+class RestockRequest(BaseModel):
+    add_qty: int = Field(gt=0, description="Units to add to available stock")
+
+
 class ReservationActivity(ReservationRead):
     product_name: str
     created_at: datetime
