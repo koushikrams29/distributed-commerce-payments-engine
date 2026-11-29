@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     # Derives every synthetic customer's password. Change it and the existing
     # customers can no longer log in, so the generator creates new ones.
-    traffic_secret: str = ""
+    traffic_secret: str = Field(default="", validation_alias="TRAFFIC_SECRET")
 
     # Mean gap between arrivals at 1x load. The actual gap is randomized and
     # scaled by time of day, weekday and the event calendar.

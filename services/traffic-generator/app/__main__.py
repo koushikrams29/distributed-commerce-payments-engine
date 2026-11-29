@@ -21,6 +21,8 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # One log line per request would drown the per-arrival lines that matter.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings()
     if not settings.enabled:
         # Kill switch. Idle rather than exit so `restart: unless-stopped`
