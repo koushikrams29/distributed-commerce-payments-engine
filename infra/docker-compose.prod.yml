@@ -8,10 +8,17 @@
 # listen on the server's loopback interface, for an SSH tunnel.
 # Walkthrough: docs/DEPLOYMENT.md. Needs Docker Compose 2.24.4+ for !reset/!override.
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in infra/.env (see .env.production.example)}
     ports:
@@ -51,6 +58,13 @@ services:
     environment:
       SEED_ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in infra/.env}
       SEED_SHOPPER_PASSWORD: ${SHOPPER_PASSWORD:?Set SHOPPER_PASSWORD in infra/.env}
+
+  traffic-generator:
+    environment:
+      # The generator logs in as the admin and derives customer passwords from
+      # TRAFFIC_SECRET, so both must be the server's real values.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in infra/.env}
+      TRAFFIC_SECRET: ${TRAFFIC_SECRET:?Set TRAFFIC_SECRET in infra/.env (see .env.production.example)}
 
   postgres:
     ports: !reset []

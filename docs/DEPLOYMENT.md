@@ -104,9 +104,11 @@ python scripts/smoke_test.py --base-url https://koushik-commerce.duckdns.org
 
 It places an order and waits for it to be fulfilled while watching the live dashboard.
 
-## 9. Generate initial traffic
+## 9. Traffic
 
-A new deployment has the two seeded accounts and two seeded products (created automatically when the Gateway and Inventory services start) but no orders, so the console starts empty. Nothing generates traffic on a schedule. To populate the console with the main saga paths, run from your computer, with the same two passwords set as in step 8:
+The traffic generator starts with the stack. It creates customers and places orders on a schedule, so the console fills up without any action from you. To pause it, set `TRAFFIC_ENABLED=false` in `infra/.env` and run `dc up -d traffic-generator`.
+
+For a one-off burst of the main saga paths, run from your computer, with the same two passwords set as in step 8:
 
 ```powershell
 python scripts/traffic_scenarios.py --base-url https://koushik-commerce.duckdns.org
@@ -129,6 +131,16 @@ alias dc='docker compose -f docker-compose.yml -f docker-compose.app.yml -f dock
 | Follow a service's logs | `dc logs -f gateway` (any service name) |
 | Restart one service | `dc restart payment-service` |
 | Back up every database | `docker exec commerce-postgres pg_dumpall -U commerce \| gzip > ~/backup-$(date +%F).sql.gz` |
+
+**Upgrading a server that is already running:** `create_env.sh` never changes an existing `infra/.env`, so add the traffic settings by hand before running `deploy.sh`:
+
+```bash
+cd ~/distributed-commerce-payments-engine/infra
+echo "TRAFFIC_SECRET=$(openssl rand -hex 24)" >> .env
+echo "TRAFFIC_ENABLED=true" >> .env
+```
+
+The production overlay refuses to start without `TRAFFIC_SECRET`. Keep its value: it determines the synthetic customers' passwords.
 
 **Grafana and Jaeger** are deliberately not on the internet. Open a tunnel from your computer, then browse to http://localhost:13000 (Grafana, login `admin` and the Grafana password) and http://localhost:26686 (Jaeger):
 

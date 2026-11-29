@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from commerce_common.auth import Role
 from commerce_common.observability import setup_observability
 
-from app.api.routers import auth, dashboard, ops, proxy
+from app.api.routers import auth, dashboard, ops, proxy, users
 from app.core.config import settings
 from app.core.db import SessionLocal, engine, get_db
 from app.realtime.events import start_dashboard_event_relay
@@ -103,6 +103,7 @@ app.include_router(dashboard.router)
 app.include_router(auth.router, include_in_schema=False)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(ops.router)
+app.include_router(users.router, prefix="/api/v1")
 # Must come after the /api/v1 auth and ops routes: its catch-all path would shadow them.
 app.include_router(proxy.router)
 

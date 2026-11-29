@@ -1,0 +1,37 @@
+# Jaeger v2 configuration: OTLP in, in-memory storage out, with a cap.
+#
+# max_traces bounds memory: raise or lower it to suit the server. Once the
+# store is full, the oldest traces are dropped first.
+
+service:
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+
+extensions:
+  jaeger_storage:
+    backends:
+      trace_store:
+        memory:
+          max_traces: 10000
+  jaeger_query:
+    storage:
+      traces: trace_store
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: trace_store

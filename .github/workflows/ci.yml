@@ -26,6 +26,7 @@ jobs:
           - payment-service
           - notification-service
           - recommendation-service
+          - traffic-generator
 
     defaults:
       run:
@@ -131,9 +132,12 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/requirements.txt
 
-      # Development-only values; the runner is thrown away afterwards.
+      # Development-only values; the runner is thrown away afterwards. Traffic is
+      # switched off so random orders cannot disturb the smoke test.
       - name: Configure the stack
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          echo "TRAFFIC_ENABLED=false" >> .env
 
       # The production files only run on the server, so check here that they still parse.
       - name: Validate the production overlay and Caddyfile
@@ -142,6 +146,7 @@ jobs:
           ADMIN_PASSWORD: ci
           SHOPPER_PASSWORD: ci
           GRAFANA_ADMIN_PASSWORD: ci
+          TRAFFIC_SECRET: ci
         run: |
           docker compose -f docker-compose.yml -f docker-compose.app.yml -f docker-compose.prod.yml config --quiet
           docker run --rm -e SITE_ADDRESS -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \

@@ -6,6 +6,12 @@
 # reached through it (/api, /ws), exactly as a browser in production would.
 # Needs JWT_SECRET in infra/.env (see .env.example).
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-app-environment: &app-environment
   RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
@@ -27,6 +33,7 @@ x-infrastructure: &infrastructure
 x-migration: &migration
   command: ["alembic", "upgrade", "head"]
   restart: "no"
+  logging: *logging
   depends_on:
     postgres:
       condition: service_healthy
@@ -42,6 +49,7 @@ services:
       dockerfile: services/order-service/Dockerfile
     image: commerce/order-service:local
     restart: unless-stopped
+    logging: *logging
     environment: &order-environment
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/order_service
@@ -65,6 +73,7 @@ services:
       dockerfile: services/gateway/Dockerfile
     image: commerce/gateway:local
     restart: unless-stopped
+    logging: *logging
     environment: &gateway-environment
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/gateway_service
@@ -102,6 +111,7 @@ services:
       dockerfile: services/inventory-service/Dockerfile
     image: commerce/inventory-service:local
     restart: unless-stopped
+    logging: *logging
     environment: &inventory-environment
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/inventory_service
@@ -124,6 +134,7 @@ services:
       dockerfile: services/payment-service/Dockerfile
     image: commerce/payment-service:local
     restart: unless-stopped
+    logging: *logging
     environment: &payment-environment
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/payment_service
@@ -147,6 +158,7 @@ services:
       dockerfile: services/notification-service/Dockerfile
     image: commerce/notification-service:local
     restart: unless-stopped
+    logging: *logging
     environment: &notification-environment
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/notification_service
@@ -167,6 +179,7 @@ services:
       dockerfile: services/recommendation-service/Dockerfile
     image: commerce/recommendation-service:local
     restart: unless-stopped
+    logging: *logging
     environment: &recommendation-environment
       <<: *app-environment
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/recommendation_service
@@ -182,10 +195,33 @@ services:
     image: commerce/recommendation-service:local
     environment: *recommendation-environment
 
+  # Synthetic shoppers and orders on a schedule. Set TRAFFIC_ENABLED=false in
+  # infra/.env to stop it; `docker compose stop traffic-generator` also works.
+  traffic-generator:
+    build:
+      context: ..
+      dockerfile: services/traffic-generator/Dockerfile
+    image: commerce/traffic-generator:local
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      GATEWAY_URL: http://gateway:8001
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-pass-123}
+      TRAFFIC_ENABLED: ${TRAFFIC_ENABLED:-true}
+      TRAFFIC_SECRET: ${TRAFFIC_SECRET:-dev-only-traffic-secret}
+      TRAFFIC_BASE_INTERVAL_SECONDS: ${TRAFFIC_BASE_INTERVAL_SECONDS:-900}
+    volumes:
+      # Which synthetic customers exist. Losing it only means new ones get created.
+      - traffic_state:/data
+    depends_on:
+      gateway:
+        condition: service_healthy
+
   frontend:
     build: ../frontend
     image: commerce/frontend:local
     restart: unless-stopped
+    logging: *logging
     environment:
       GATEWAY_URL: http://gateway:8001
     depends_on:
@@ -193,3 +229,6 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
+
+volumes:
+  traffic_state:

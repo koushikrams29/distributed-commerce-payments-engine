@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from commerce_common.auth import Role, create_access_token, hash_password, verify_password
@@ -13,6 +14,10 @@ from app.schemas.auth import TokenPair
 
 class AuthError(Exception):
     """Invalid credentials or refresh token."""
+
+
+class EmailTakenError(Exception):
+    """An account with this email already exists."""
 
 
 class AuthService:
@@ -58,8 +63,22 @@ class AuthService:
         existing = self.users.get_by_email(email)
         if existing is not None:
             return existing
+        return self._insert_user(email=email, password=password, role=role)
+
+    def create_user(self, *, email: str, password: str, role: Role) -> User:
+        """Create an account; an email that is already registered is an error."""
+        if self.users.get_by_email(email) is not None:
+            raise EmailTakenError("email already registered")
+        try:
+            return self._insert_user(email=email, password=password, role=role)
+        except IntegrityError as exc:
+            # Lost a race with another registration of the same email.
+            self.db.rollback()
+            raise EmailTakenError("email already registered") from exc
+
+    def _insert_user(self, *, email: str, password: str, role: Role) -> User:
         user = User(
-            email=email.lower(),
+            email=email.strip().lower(),
             password_hash=hash_password(password),
             role=role.value,
         )

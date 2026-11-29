@@ -1,8 +1,16 @@
+# Container logs rotate: without a cap, a server that runs for years fills its disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16
     container_name: commerce-postgres
     restart: unless-stopped
+    logging: *logging
     # Named explicitly rather than env_file, so other secrets in .env stay out of this container.
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in infra/.env (see infra/.env.example)}
@@ -26,6 +34,7 @@ services:
     image: rabbitmq:3-management
     container_name: commerce-rabbitmq
     restart: unless-stopped
+    logging: *logging
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
@@ -45,6 +54,7 @@ services:
     image: redis:7-alpine
     container_name: commerce-redis
     restart: unless-stopped
+    logging: *logging
     ports:
       - "6379:6379"
     healthcheck:
@@ -54,12 +64,17 @@ services:
       retries: 5
 
   # Traces: services export OTLP over HTTP straight to Jaeger (no collector in
-  # between). In-memory storage, so traces are lost when the container restarts.
+  # between). In-memory storage, so traces are lost when the container restarts;
+  # the cap in jaeger/config.yaml keeps memory use bounded.
   jaeger:
     # 2.21 removed the v1 HTTP query API that Grafana's Jaeger datasource calls.
     image: jaegertracing/jaeger:2.20.0
     container_name: commerce-jaeger
     restart: unless-stopped
+    logging: *logging
+    command: ["--config=/etc/jaeger/config.yaml"]
+    volumes:
+      - ./jaeger/config.yaml:/etc/jaeger/config.yaml:ro
     ports:
       - "4317:4317"   # OTLP gRPC
       - "4318:4318"   # OTLP HTTP
@@ -69,6 +84,7 @@ services:
     image: prom/prometheus:v3.15.0
     container_name: commerce-prometheus
     restart: unless-stopped
+    logging: *logging
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
@@ -90,6 +106,7 @@ services:
     image: grafana/grafana:13.2.3
     container_name: commerce-grafana
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - prometheus
       - jaeger
