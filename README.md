@@ -102,7 +102,7 @@ docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
 
 Open http://localhost:8080 and sign in as `admin@example.com` / `admin-pass-123`. Traces are at http://localhost:16686 (Jaeger) and metrics at http://localhost:3000 (Grafana). Running services on the host for development is described in [ARCHITECTURE §8](./docs/ARCHITECTURE.md#8-local-dev-environment).
 
-**Generating traffic.** Seeds only create users and two products. Orders appear when real API calls run. To populate the console with the main saga paths:
+**Traffic.** The `traffic-generator` service starts with the stack and places orders on a schedule: about every 15 minutes at normal load, busier in the evening, at weekends and during sales. The console fills up on its own. Set `TRAFFIC_ENABLED=false` in `infra/.env` to stop it. Seeds create two accounts and a 44-product catalogue. To run the main saga paths on demand instead:
 
 ```bash
 pip install -r scripts/requirements.txt

@@ -53,6 +53,21 @@ Order, Inventory, and Payment have genuinely different consistency requirements:
 | Payment Service | Idempotent mocked charge/refund processing, ledger | `payments`, `refund_attempts`, `ledger_entries` | Via Gateway only |
 | Notification Service | Consumes events, logs (fake) email/SMS | `notifications` | No (consumer-only) |
 | Recommendation Service | Rules-based co-purchase tracking off completed orders | `co_purchase_counts` | Via Gateway only (read endpoint) |
+| Traffic Generator | Scheduled synthetic shoppers: creates customers, places orders, restocks | none (customer list in a volume file) | No (client of the Gateway) |
+
+### Traffic generator
+
+`services/traffic-generator` is a client of the Gateway, not part of the saga. It runs continuously so the console always shows a store in use:
+
+- **Arrivals** follow a Poisson process with a mean gap of 15 minutes at normal load (`TRAFFIC_BASE_INTERVAL_SECONDS`). The rate is multiplied by the hour of day (quiet overnight, peak 20:00–22:00 local time), the weekday (weekends are busier) and the event calendar in `app/events.json`, which holds yearly sales and one-off festivals such as Diwali. Overlapping events take the strongest multiplier rather than stacking.
+- **Outcomes** come from the scenario mix. Most arrivals are ordinary baskets and are fulfilled. Some buy several units of an expensive item, and those are declined once the total exceeds the Payment Service card limit (`MOCK_CARD_LIMIT`, default 10,000). Some ask for more than is in stock and are cancelled. Some replay an idempotency key and must return the same order without a second charge.
+- **Customers** are created over time through `POST /api/v1/users`, an admin-only Gateway route that can only create shoppers. Their addresses use the reserved `.invalid` domain. Each password is derived from `TRAFFIC_SECRET`, so after a restart the generator can log in as any existing customer without storing passwords.
+- **Stock** is topped up by 25 units whenever a product falls to 3 or fewer.
+- **State** (the customer list) lives in the `traffic_state` volume. Losing it means new customers are created, not that anything breaks.
+- **Kill switch:** `TRAFFIC_ENABLED=false` makes the container idle until it is restarted.
+- **Not modelled yet:** the service stores no customer names, addresses or loyalty data, and it picks customers uniformly. Orders have no order numbers or currency. These are the realism gaps still open.
+
+## 3. Data model
 
 ## 3. Data model
 
@@ -93,7 +108,7 @@ outbox
 products
   id              UUID PK
   name            VARCHAR
-  seed_key        VARCHAR NULL UNIQUE       -- stable startup-seed identity, not a display-name constraint
+  seed_key        VARCHAR NULL UNIQUE       -- product SKU (e.g. APP-TSH-CTN-025); the stable key startup seeding uses
   price           NUMERIC(12,2)
   stock_qty       INTEGER                   -- CHECK >= 0
 
@@ -410,7 +425,7 @@ A trace ID generated at the Gateway propagates through every HTTP call, queue me
 - **Secrets management:** local dev via a git-ignored `.env` file (see `.env.example` for required keys); production secrets live in the hosting platform's env var store — never committed.
 - **Rate limiting as a security control:** the token bucket limiter on `/auth/login` doubles as brute-force/credential-stuffing protection, not just general abuse prevention: the `auth` bucket (§4) allows a burst of 5 attempts per client IP, then one every 12 seconds.
 - **Relevant OWASP Top 10 coverage:** injection (parameterized queries via SQLAlchemy, never string-built SQL), broken authentication (short-lived access tokens + refresh rotation), security misconfiguration (no default credentials, secrets never in source control).
-- **Seeded accounts** (when `SEED_DEV_USERS=true`, which the Compose overlay sets): the Gateway creates `shopper@example.com` and `admin@example.com` at startup if they do not exist, and never changes an existing account's password. Locally the passwords default to `shopper-pass-123` and `admin-pass-123`. In the live deployment `docker-compose.prod.yml` takes them from `SHOPPER_PASSWORD` / `ADMIN_PASSWORD`, which `scripts/deploy/create_env.sh` generates randomly, so the default passwords are never used on a public server. There is no sign-up flow; a real product would disable seeding and provision accounts properly.
+- **Seeded accounts** (when `SEED_DEV_USERS=true`, which the Compose overlay sets): the Gateway creates `shopper@example.com` and `admin@example.com` at startup if they do not exist, and never changes an existing account's password. Locally the passwords default to `shopper-pass-123` and `admin-pass-123`. In the live deployment `docker-compose.prod.yml` takes them from `SHOPPER_PASSWORD` / `ADMIN_PASSWORD`, which `scripts/deploy/create_env.sh` generates randomly, so the default passwords are never used on a public server. There is no public sign-up flow. Shoppers are created over time by the traffic generator through the admin-only `POST /api/v1/users` route (see §2). The 44-product catalogue is seeded the same way, looked up by ID, so renaming a product never breaks startup.
 
 ## 7. Repo scaffold
 
@@ -469,7 +484,8 @@ distributed-commerce-payments-engine/
 │   ├── inventory-service/              # same internal layout as order-service
 │   ├── payment-service/                # same internal layout as order-service
 │   ├── notification-service/           # same layout, simpler (consumer only, no public router)
-│   └── recommendation-service/         # same layout, simplest (consumer + one read endpoint)
+│   ├── recommendation-service/         # same layout, simplest (consumer + one read endpoint)
+│   └── traffic-generator/              # scheduled synthetic shoppers; a Gateway client with no database
 │
 ├── libs/
 │   └── common/                         # shared code installed as local editable package
@@ -586,7 +602,7 @@ graph LR
 
 - **One public entry point.** Caddy is the only container with host ports. It obtains and renews a Let's Encrypt certificate for `SITE_ADDRESS` (a free DuckDNS name), redirects HTTP to HTTPS and adds security headers. Postgres, RabbitMQ, Redis and Prometheus get no host ports at all (`!reset`); Grafana and Jaeger are bound to the server's loopback interface and reached through an SSH tunnel.
 - **Client addresses survive two proxies.** Caddy replaces any client-sent `X-Forwarded-For` with the real address; nginx accepts that header only from Caddy's fixed address on a dedicated `edge` network (`TRUSTED_PROXY`), then overwrites it for the Gateway. The per-IP login limit therefore sees each visitor, and a forged header — even from another container — is ignored.
-- **Secrets** live only in the server's `infra/.env`, generated by `scripts/deploy/create_env.sh` (hex, so they are safe inside connection URLs; file mode `600`). Postgres receives only its own three variables, not the whole file. RabbitMQ and Grafana use generated credentials instead of their defaults, and the seeded accounts' passwords come from `ADMIN_PASSWORD` / `SHOPPER_PASSWORD`.
+- **Secrets** live only in the server's `infra/.env`, generated by `scripts/deploy/create_env.sh` (hex, so they are safe inside connection URLs; file mode `600`). Postgres receives only its own three variables, not the whole file. RabbitMQ and Grafana use generated credentials instead of their defaults, and the seeded accounts' passwords come from `ADMIN_PASSWORD` / `SHOPPER_PASSWORD`. `TRAFFIC_SECRET` derives the synthetic customers' passwords.
 - **Deploys** are `bash scripts/deploy/deploy.sh`: pull `main`, rebuild changed images on the server (native ARM builds — every base image is multi-architecture), run the migration jobs, restart what changed, prune old images. Migrations run as the one-off `<service>-migrate` jobs, never at service startup, where replicas would race.
 - **Server hygiene** (`scripts/deploy/setup_server.sh`): Docker from Docker's apt repository, container logs capped at 3 × 10 MB, and ports 80/443 opened in the host firewall that Oracle's images ship with.
 - Images listen on `$PORT` (defaulting to the service's local port), run as a non-root user, carry a `HEALTHCHECK` on `/health`, and install only the pinned runtime lock — so the same images also fit a per-service platform later.
@@ -646,6 +662,8 @@ Prometheus adds a `service` label from the scrape target, which is why no applic
 ### Logs
 
 Every record carries the active trace ID: `[trace=<id>]` in text mode, `trace_id` / `span_id` fields in JSON mode. A log line can be pasted into Jaeger's search to open the trace that produced it. In JSON mode, uvicorn's own loggers are routed through the same handler, so a container emits only JSON. Connection-level INFO chatter from `pika` and `httpx` is suppressed at the default level and returns with `LOG_LEVEL=DEBUG`.
+
+**Retention.** Docker keeps at most five log files of 10 MB per container (`x-logging` in the compose files). Jaeger keeps at most 10,000 traces in memory (`infra/jaeger/config.yaml`) and drops the oldest first. Prometheus keeps seven days of metrics.
 
 ## 11. Testing strategy
 
@@ -752,6 +770,8 @@ Out of scope for v1 (see PRD non-goals), but documented because each one is a sc
 | Caddy in front of the dashboard's nginx for HTTPS | Automatic certificate issuance and renewal in a few lines; nginx keeps serving the build and proxying, unchanged between local and production | ✅ Decided |
 | nginx trusts `X-Forwarded-For` only from Caddy's fixed address | Trusting the whole Docker network would include the bridge gateway the host uses; one address means only the TLS proxy can name the client | ✅ Decided |
 | Grafana and Jaeger reachable only through an SSH tunnel | Jaeger has no authentication and traces contain SQL; keeping both off the internet costs nothing for a solo operator | ✅ Decided |
+| Synthetic traffic runs as a scheduled service, not a one-off seed script | A store that keeps changing exercises sales, stock, declines and failures over time. The generator is a Gateway client, so it exercises the same path a real shopper uses | ✅ Decided |
+| Synthetic customers' passwords are derived from one secret, not stored | After a restart the generator can log in as any existing customer, and the only thing to keep safe is `TRAFFIC_SECRET` | ✅ Decided |
 
 ## 14. Risks
 
