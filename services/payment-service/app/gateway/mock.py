@@ -47,6 +47,11 @@ class RefundLookup:
         return cls(kind=RefundLookupKind.UNKNOWN)
 
 
+def _exceeds_card_limit(amount: Decimal) -> bool:
+    limit = config.settings.mock_card_limit
+    return limit > 0 and amount > limit
+
+
 class MockPaymentGateway:
     """Deterministic stand-in for Stripe/Razorpay until a real gateway is wired.
 
@@ -88,11 +93,14 @@ class MockPaymentGateway:
         self._submitted_refunds: dict[str, GatewayResult | None] = {}
 
     def charge(self, amount: Decimal, *, idempotency_key: str) -> GatewayResult:
-        del amount
         if self.latency_seconds > 0:
             time.sleep(self.latency_seconds)
         if self.outcome == "timeout":
             raise GatewayTimeoutError("mock gateway timed out after submission")
+        if _exceeds_card_limit(amount):
+            # Issuers decline over-limit cards at once, so this is a definite
+            # failure. Lookups never need to resolve it.
+            return self._result("failure", idempotency_key=idempotency_key)
         return self._result(self.outcome, idempotency_key=idempotency_key)
 
     def lookup(self, *, idempotency_key: str) -> GatewayResult | None:

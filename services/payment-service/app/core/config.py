@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Literal
 
 from pydantic_settings import SettingsConfigDict
@@ -17,6 +18,9 @@ class Settings(ObservabilitySettings):
         "unknown"
     )
     mock_payment_latency_seconds: float = 0.0
+    # Card limit: a charge above this amount is declined, as a card issuer
+    # would. 0 turns the rule off. Declines are definitive (never ambiguous).
+    mock_card_limit: Decimal = Decimal("10000")
     mock_refund_outcome: Literal["success", "failure", "timeout"] = "success"
     mock_refund_timeout_resolution: Literal["success", "failure", "unknown"] = (
         "unknown"

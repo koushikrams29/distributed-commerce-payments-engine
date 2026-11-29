@@ -20,7 +20,7 @@ umask 077
 # A template saved on Windows has CRLF endings, and "KEY=\r" would never match.
 tr -d '\r' < .env.production.example > .env
 sed -i "s|^SITE_ADDRESS=$|SITE_ADDRESS=${site_address}|" .env
-for key in POSTGRES_PASSWORD RABBITMQ_PASSWORD JWT_SECRET GRAFANA_ADMIN_PASSWORD; do
+for key in POSTGRES_PASSWORD RABBITMQ_PASSWORD JWT_SECRET GRAFANA_ADMIN_PASSWORD TRAFFIC_SECRET; do
   sed -i "s|^${key}=$|${key}=$(openssl rand -hex 24)|" .env
 done
 # Shorter, because you may share them as the public login for the seeded accounts.
@@ -39,3 +39,4 @@ echo "Wrote infra/.env (readable only by you). Keep a copy somewhere safe."
 echo "Dashboard login:  admin@example.com / $(value ADMIN_PASSWORD)"
 echo "Shopper login:    shopper@example.com / $(value SHOPPER_PASSWORD)"
 echo "Grafana login:    admin / $(value GRAFANA_ADMIN_PASSWORD)"
+echo "Traffic:          $(value TRAFFIC_ENABLED) (TRAFFIC_ENABLED in infra/.env)"

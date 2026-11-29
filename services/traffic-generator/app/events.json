@@ -1,0 +1,15 @@
+{
+  "yearly": [
+    {"name": "New Year sale", "month": 1, "from_day": 1, "to_day": 3, "multiplier": 1.8},
+    {"name": "Republic Day sale", "month": 1, "from_day": 24, "to_day": 26, "multiplier": 1.5},
+    {"name": "Valentine's week", "month": 2, "from_day": 9, "to_day": 14, "multiplier": 1.3},
+    {"name": "Mid-year sale", "month": 7, "from_day": 10, "to_day": 14, "multiplier": 1.6},
+    {"name": "Independence Day sale", "month": 8, "from_day": 13, "to_day": 15, "multiplier": 1.5},
+    {"name": "Cyber week", "month": 11, "from_day": 24, "to_day": 30, "multiplier": 2.2},
+    {"name": "Year-end sale", "month": 12, "from_day": 20, "to_day": 31, "multiplier": 1.9}
+  ],
+  "one_off": [
+    {"name": "Diwali festival", "start": "2026-11-06", "end": "2026-11-10", "multiplier": 2.5},
+    {"name": "Diwali festival", "start": "2027-10-26", "end": "2027-10-30", "multiplier": 2.5}
+  ]
+}
